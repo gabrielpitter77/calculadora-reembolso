@@ -1853,6 +1853,7 @@ function applyCliente(){
     }
     obsClienteOut.textContent = c.obs || '—';
     executivoOut.textContent = c.executivo || '—';
+    if(c.taxa !== null && c.taxa !== undefined && c.taxaPneu !== null && c.taxaPneu !== undefined) taxaHint.textContent = 'demais itens ' + Math.round(c.taxa * 100) + '% · pneus ' + Math.round(c.taxaPneu * 100) + '% (contrato)';
   }
   updateMtbfOrigem();
   rebuildAllMtbfSelects();
@@ -2024,6 +2025,17 @@ function renumberRows(){
   });
 }
 
+// Taxa própria de pneus: clientes com "taxaPneu" no cadastro
+// usam essa taxa nos itens de pneu; os demais itens seguem a taxa administrativa do cabeçalho.
+function taxaPneuDoCard(card){
+  const idx = clienteSelect.value; const c = idx === '' ? null : CLIENTES[idx];
+  if(!c || c.taxaPneu === null || c.taxaPneu === undefined || !isFinite(parseFloat(c.taxaPneu))) return null;
+  const sel = card.querySelector('.mtbfRef');
+  const d = String((sel && sel.dataset.selectedDesc) || '').replace(/★/g, '').trim();
+  const p = card.querySelector('.peca').value.trim();
+  return (/^pneu/i.test(d) || (!d && /^pneu/i.test(p))) ? parseFloat(c.taxaPneu) : null;
+}
+
 function recalcAll(){
   const taxa = parseFloat(taxaInput.value);
   const taxaVal = isFinite(taxa) ? taxa : 0;
@@ -2055,8 +2067,12 @@ function recalcAll(){
 
     const base = tipo === 'INTEGRAL' ? valorTotal : avaria;
     const baseComDiferenca = base + diferencaPneu;
-    let taxaItem = baseComDiferenca * taxaVal;
-    let reembolso = baseComDiferenca * (1 + taxaVal);
+    const txPneu = (typeof taxaPneuDoCard === 'function') ? taxaPneuDoCard(card) : null;
+    const txItem = txPneu !== null ? txPneu : taxaVal;
+    card.dataset.txPneu = txPneu !== null ? String(txPneu) : '';
+    { const lb = card.querySelector('.total-reembolso').previousElementSibling; if(lb) lb.textContent = 'Total reembolso' + (txPneu !== null ? ' · taxa pneu ' + Math.round(txPneu * 100) + '%' : ''); }
+    let taxaItem = baseComDiferenca * txItem;
+    let reembolso = baseComDiferenca * (1 + txItem);
     if(!(reembolso > 0)){ reembolso = 0; taxaItem = 0; }
     // KM atual menor que a última troca (ou sem KM atual): KM rodado inválido -> não cobra
     const kmErr = (typeof kmErroDoCard === 'function') ? kmErroDoCard(card) : null;
@@ -2171,7 +2187,7 @@ function buildPrintTable(){
       { text: totalCost, num: true },
       { text: fmtCurrency(parseFloat(diferencaPneu) || 0), num: true },
       { text: avaria, num: true },
-      { text: totalTaxa, num: true },
+      { text: totalTaxa + (card.dataset.txPneu ? ' (' + Math.round(parseFloat(card.dataset.txPneu) * 100) + '%)' : ''), num: true },
       { text: reembolso, num: true, cls: 'reembolso' },
     ];
     cells.forEach(c => {
