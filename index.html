@@ -1191,6 +1191,7 @@
             <option value="PICKUP_4X4">PICK-UP 4X4</option>
             <option value="VAN">VAN</option>
           </select>
+          <div class="hint" id="categoriaHint"></div>
         </div>
         <div class="field">
           <label for="modeloInput">Modelo</label>
@@ -2273,7 +2274,7 @@ document.getElementById('resetAllBtn').addEventListener('click', () => {
     itemsBody.innerHTML = '';
     rowCount = 0;
     for(let i=0;i<3;i++) addRow();
-    hCliAuto = false; modeloInput.dataset.auto = '';
+    hCliAuto = false; modeloInput.dataset.auto = ''; categoriaSelect.dataset.manual = '';
     hRefreshAll();
   }
 });
@@ -2759,6 +2760,7 @@ function loadSavedCalcIntoForm(id){
   if(s.taxa !== undefined && s.taxa !== '') taxaInput.value = s.taxa;
 
   if(s.categoria) categoriaSelect.value = s.categoria;
+  categoriaSelect.dataset.manual = s.categoria ? '1' : ''; catUltPlaca = null;
   modeloInput.value = s.modelo || '';
   placaInput.value = s.placa || '';
   kmAtualVeiculoInput.value = s.kmAtual || '';
@@ -3528,6 +3530,61 @@ function hApplyCliente(){
       ? 'histórico (' + origem + '): "' + nomeHist + '" — parecido com ' + r.amb.map(i => CLIENTES[i].nome).join(' / ') + '. Selecione.'
       : 'histórico (' + origem + '): "' + nomeHist + '" não está no cadastro da calculadora. Selecione ou cadastre na Administração.';
   }
+}
+
+// ---- categoria pelo modelo ----
+// O modelo vem do histórico pela placa (ou é digitado); a categoria da MTBF é
+// escolhida a partir dele. Se o analista trocar a categoria à mão, a escolha
+// dele vale e aparece um aviso quando ela não bate com o modelo.
+const CAT_NOME = { HATCH_SEDAN: 'Hatch e sedan', PICKUP_LEVE: 'Pick-up leve', SUV: 'SUV', PICKUP_4X4: 'Pick-up 4x4', VAN: 'Van' };
+let catSetando = false, catUltPlaca = null;
+function catAplicar(){
+  const hint = document.getElementById('categoriaHint'); if(!hint) return;
+  const placa = (typeof hPlaca === 'function') ? hPlaca(placaInput.value) : placaInput.value.trim().toUpperCase();
+  if(catUltPlaca !== null && placa !== catUltPlaca) categoriaSelect.dataset.manual = '';
+  catUltPlaca = placa;
+  const mod = modeloInput.value.trim();
+  hint.className = 'hint'; hint.textContent = '';
+  if(!mod) return;
+  const r = catDoModelo(mod);
+  if(!r){ hint.className = 'hint h-warn'; hint.textContent = 'modelo não reconhecido — selecione a categoria'; return; }
+  if(r.pesado){ hint.className = 'hint h-warn'; hint.textContent = 'modelo de pesado/máquina — esta calculadora é de leves; confira a categoria'; return; }
+  if(categoriaSelect.dataset.manual === '1'){
+    if(categoriaSelect.value !== r.cat){ hint.className = 'hint h-warn'; hint.textContent = 'atenção: pelo modelo seria ' + CAT_NOME[r.cat] + ' (escolhida à mão)'; }
+    else { hint.className = 'hint h-auto'; hint.textContent = 'confere com o modelo'; }
+    return;
+  }
+  if(categoriaSelect.value !== r.cat){
+    catSetando = true; categoriaSelect.value = r.cat; categoriaSelect.dispatchEvent(new Event('change')); catSetando = false;
+  }
+  hint.className = 'hint ' + (r.nota ? 'h-warn' : 'h-auto');
+  hint.textContent = 'auto · pelo modelo' + (r.nota ? ' — ' + r.nota : '');
+}
+categoriaSelect.addEventListener('change', () => { if(!catSetando){ categoriaSelect.dataset.manual = '1'; catAplicar(); } });
+let catT = null;
+modeloInput.addEventListener('input', () => { clearTimeout(catT); catT = setTimeout(catAplicar, 400); });
+const _hApplyClienteCat = hApplyCliente;
+hApplyCliente = function(){ _hApplyClienteCat(); catAplicar(); };
+
+
+// Categoria pelo modelo (texto do modelo como vem do histórico). Retorna { cat, nota } ou { pesado } ou null.
+function catDoModelo(modelo){
+  const m = ' ' + String(modelo || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9.]+/g, ' ').trim() + ' ';
+  if(m.trim() === '') return null;
+  const t = re => re.test(m);
+  if(t(/ (sprinter|master|ducato|hiace|kombi|daily|jumper|boxer|expert|trafic|transit|jumpy|scudo) /)) return { cat: 'VAN' };
+  if(t(/ (atego|axor|actros|constellation|cargo|delivery|accelo|worker|tector|vm|fh|fm|b1618|crm|crc|drc|6x4|6x2|6x4r|tanque|pipa|prancha|carregadeira|retroescavadeira|minicarregadeira|guindaste|implemento|onibus|micro|torino|granmini|lo|caminhao|trator|escavadeira|munck) /) || t(/ \d{1,2}\.?\d{3} /)) return { pesado: true };
+  if(t(/ (hilux|s10|l200|triton|ranger|amarok|frontier|maverick|ram|sw4 pickup) /)) return { cat: 'PICKUP_4X4', nota: t(/ 4x4 /) ? '' : 'confira se é 4x4' };
+  if(t(/ toro /)){
+    if(t(/ (4x4|awd|d4|ds|diesel) /)) return { cat: 'PICKUP_4X4' };
+    if(t(/ (2.0|2.2) /)) return { cat: 'PICKUP_4X4', nota: 'Toro 2.0/2.2 (diesel) é 4x4 — confira' };
+    return { cat: 'PICKUP_LEVE', nota: 'Toro sem 4x4 no nome — confira' };
+  }
+  if(t(/ (saveiro|strada|oroch|montana|fiorino|courier|hoggar) /)) return { cat: 'PICKUP_LEVE', nota: t(/ fiorino /) ? 'Fiorino (furgão) — confira' : '' };
+  if(t(/ (renegade|compass|commander|duster|t cross|tcross|nivus|tiguan|taos|cross|haval|h6|h9|yuan|song|tan|creta|tracker|kicks|hr v|hrv|ecosport|troller|pulse|fastback|sw4|captur|tucson|sportage|rav4|outlander|pajero|territory|equinox|trailblazer|corolla cross) /)) return { cat: 'SUV' };
+  if(t(/ spin /)) return { cat: 'HATCH_SEDAN', nota: 'Spin (minivan) — confira' };
+  if(t(/ (gol|voyage|polo|virtus|onix|prisma|argo|cronos|mobi|uno|kwid|ka|hb20|hb20s|yaris|corolla|etios|logan|sandero|fox|up|cobalt|city|civic|fit|dolphin|king|seal|208|2008 hatch|versa|march|sentra|jetta|cruze|celta|palio|siena|fiesta|focus|stepway) /)) return { cat: 'HATCH_SEDAN' };
+  return null;
 }
 
 // ---- tema claro / escuro ----
