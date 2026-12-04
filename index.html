@@ -1027,6 +1027,7 @@
   .saved-io{margin-left:auto;display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;}
   body.calc-locked .wrap{filter:blur(7px);pointer-events:none;user-select:none;}
   body.calc-locked .admin-fab{display:none;}
+  body.calc-locked.calc-loading::after{content:'Abrindo a base do histórico… aguarde';position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);z-index:9999;background:#0F141C;color:#fff;font:600 15px Inter,system-ui,sans-serif;padding:16px 24px;border-radius:12px;border-left:4px solid #E3930A;box-shadow:0 10px 30px rgba(0,0,0,.4);}
   /* busca na Referência MTBF */
   .item-card .mtbf-busca-row{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;}
   .item-card input.mtbfBusca{flex:1;min-width:200px;height:32px;font-size:13px;}
@@ -2880,9 +2881,17 @@ const HIDB = {
 
 // ---- download + criptografia (mesmo formato do painel Histórico) ----
 let hPayP = null;
+// fetch com tempo limite: se a rede não responder, dá erro em vez de ficar carregando para sempre
+function hFetchTO(url, ms){
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const t = ac ? setTimeout(() => ac.abort(), ms) : null;
+  return fetch(url, { cache: 'no-store', signal: ac ? ac.signal : undefined })
+    .catch(e => { throw new Error(e && e.name === 'AbortError' ? 'tempo esgotado — a rede não respondeu' : (e.message || 'falha de rede')); })
+    .finally(() => { if(t) clearTimeout(t); });
+}
 function hFetch(){
   if(!hPayP){
-    hPayP = fetch(HIST_URL + (HIST_URL.includes('?') ? '&' : '?') + 'v=' + Date.now(), { cache: 'no-store' })
+    hPayP = hFetchTO(HIST_URL + (HIST_URL.includes('?') ? '&' : '?') + 'v=' + Date.now(), 60000)
       .then(r => { if(!r.ok) throw new Error('base não encontrada (' + r.status + ')'); return r.arrayBuffer(); })
       .then(ab => { const b = new Uint8Array(ab); if(b.length < 40) throw new Error('arquivo da base vazio'); return { salt: b.slice(0,16), iv: b.slice(16,28), ct: b.slice(28) }; });
     hPayP.catch(() => { hPayP = null; });
@@ -3073,6 +3082,7 @@ function hCands(placa, q, extra){
 function hBar(){
   if(!histBar) return;
   const placa = hPlaca(placaInput.value);
+  document.body.classList.toggle('calc-loading', H.st === 'load');
   histBar.className = 'hist-bar no-print ' + (H.st === 'on' ? 'on' : H.st === 'load' ? 'load' : H.st === 'err' ? 'err' : '');
   let txt = '', btn = '';
   if(H.st === 'off'){
@@ -3428,7 +3438,7 @@ async function hResume(){
   const k = await HIDB.get('lkey'); if(!k) return false;
   H.st = 'load'; hRefreshAll();
   let p;
-  try{ p = await hFetch(); }catch(err){ H.st = 'err'; H.err = 'não foi possível baixar a base (' + err.message + ') — verifique a internet'; hRefreshAll(); return true; }
+  try{ p = await hFetch(); }catch(err){ H.st = 'err'; H.err = 'não foi possível baixar a base (' + err.message + ') — verifique a internet'; hRefreshAll(); hTravadoErro(); return true; }
   let raw;
   try{ raw = await hDecrypt(k, p); }catch(err){ await HIDB.del('lkey'); H.st = 'off'; hRefreshAll(); return false; }
   H.key = k; H.salt = p.salt;
@@ -3605,7 +3615,12 @@ clienteSelect.addEventListener('change', () => { hCliAuto = false; hRefreshAll()
 modeloInput.addEventListener('input', () => { modeloInput.dataset.auto = ''; });
 categoriaSelect.addEventListener('change', hRefreshAll);
 hBar();
-setTimeout(async () => { const ok = await hResume(); if(!ok && CALC_ONLINE) hOpenLogin(); }, 0);
+setTimeout(async () => {
+  let ok = false;
+  try{ ok = await hResume(); }
+  catch(err){ H.st = 'err'; H.err = 'erro ao abrir com o login lembrado (' + (err.message || err) + ')'; hRefreshAll(); hTravadoErro(); return; }
+  if(!ok && CALC_ONLINE) hOpenLogin();
+}, 0);
 
 
 // ============================================================================
@@ -3648,7 +3663,7 @@ function aplicarDados(d){
 }
 async function carregarDados(){
   let r;
-  try{ r = await fetch(DADOS_URL + (DADOS_URL.includes('?') ? '&' : '?') + 'v=' + Date.now(), { cache: 'no-store' }); }
+  try{ r = await hFetchTO(DADOS_URL + (DADOS_URL.includes('?') ? '&' : '?') + 'v=' + Date.now(), 60000); }
   catch(e){ throw new Error('não foi possível baixar os dados dos clientes — verifique a internet'); }
   if(!r.ok) throw new Error('dados.enc não encontrado (' + r.status + ') — gere na Administração e suba no repositório');
   const b = new Uint8Array(await r.arrayBuffer());
