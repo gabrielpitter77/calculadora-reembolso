@@ -1027,7 +1027,7 @@
   .saved-io{margin-left:auto;display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;}
   body.calc-locked .wrap{filter:blur(7px);pointer-events:none;user-select:none;}
   body.calc-locked .admin-fab{display:none;}
-  body.calc-locked.calc-loading::after{content:'Abrindo a base do histórico… aguarde';position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);z-index:9999;background:#0F141C;color:#fff;font:600 15px Inter,system-ui,sans-serif;padding:16px 24px;border-radius:12px;border-left:4px solid #E3930A;box-shadow:0 10px 30px rgba(0,0,0,.4);}
+  body.calc-locked.calc-loading::after{content:'Carregando a calculadora… aguarde';position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);z-index:9999;background:#0F141C;color:#fff;font:600 15px Inter,system-ui,sans-serif;padding:16px 24px;border-radius:12px;border-left:4px solid #E3930A;box-shadow:0 10px 30px rgba(0,0,0,.4);}
   /* busca na Referência MTBF */
   .item-card .mtbf-busca-row{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;}
   .item-card input.mtbfBusca{flex:1;min-width:200px;height:32px;font-size:13px;}
@@ -2885,13 +2885,14 @@ let hPayP = null;
 function hFetchTO(url, ms){
   const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const t = ac ? setTimeout(() => ac.abort(), ms) : null;
-  return fetch(url, { cache: 'no-store', signal: ac ? ac.signal : undefined })
+  // 'no-cache': o navegador pergunta ao servidor se mudou; se não mudou (304), usa a cópia local sem baixar de novo
+  return fetch(url, { cache: 'no-cache', signal: ac ? ac.signal : undefined })
     .catch(e => { throw new Error(e && e.name === 'AbortError' ? 'tempo esgotado — a rede não respondeu' : (e.message || 'falha de rede')); })
     .finally(() => { if(t) clearTimeout(t); });
 }
 function hFetch(){
   if(!hPayP){
-    hPayP = hFetchTO(HIST_URL + (HIST_URL.includes('?') ? '&' : '?') + 'v=' + Date.now(), 60000)
+    hPayP = hFetchTO(HIST_URL, 180000)
       .then(r => { if(!r.ok) throw new Error('base não encontrada (' + r.status + ')'); return r.arrayBuffer(); })
       .then(ab => { const b = new Uint8Array(ab); if(b.length < 40) throw new Error('arquivo da base vazio'); return { salt: b.slice(0,16), iv: b.slice(16,28), ct: b.slice(28) }; });
     hPayP.catch(() => { hPayP = null; });
@@ -3406,6 +3407,21 @@ document.getElementById('histForm').addEventListener('submit', async e => {
   const fail = m => { er.textContent = m; er.classList.add('show'); btn.disabled = false; btn.textContent = 'Conectar'; };
   if(!u || !pw) return fail('Informe usuário e senha.');
   btn.disabled = true; btn.textContent = 'Verificando…'; er.classList.remove('show');
+  if(CALC_ONLINE){
+    let d, k2 = null;
+    try{ d = await hFetchDados(); }catch(err){ return fail('Não foi possível baixar os dados: ' + err.message + '. Verifique a internet.'); }
+    try{ k2 = await hDeriveKey(u, pw, d.salt); await hDecrypt(k2, d); }catch(err){ k2 = null; }
+    if(k2){
+      if(document.getElementById('histRem').checked) await HIDB.set('lkey', k2); else await HIDB.del('lkey');
+      H.key = k2; H.salt = d.salt;
+      try{ await carregarDados(); }catch(err){ return fail(err.message || String(err)); }
+      btn.disabled = false; btn.textContent = 'Conectar';
+      hCloseLogin(true); hDestravar();
+      hCarregarBaseFundo();
+      return;
+    }
+    // não abriu o dados.enc: segue o caminho antigo pela base (senha pode ter mudado e o dados.enc estar desatualizado)
+  }
   let p, key, raw;
   try{ p = await hFetch(); }catch(err){ return fail('Não foi possível baixar a base: ' + err.message + '. Verifique a internet.'); }
   try{ key = await hDeriveKey(u, pw, p.salt); raw = await hDecrypt(key, p); }
@@ -3433,9 +3449,32 @@ function hTravadoErro(){
   histOverlay.classList.add('open');
   const er = document.getElementById('histErr'); er.textContent = H.err; er.classList.add('show');
 }
+// histórico em segundo plano: a calculadora já está liberada; só o KM automático espera a base
+async function hCarregarBaseFundo(){
+  H.st = 'load'; hRefreshAll();
+  const erro = m => { H.st = 'err'; H.err = m; hRefreshAll(); };
+  let p, raw;
+  try{ p = await hFetch(); }catch(err){ return erro('não foi possível baixar a base (' + err.message + ')'); }
+  if(H.salt && !p.salt.every((x, i) => x === H.salt[i])) return erro('a base do histórico usa outra senha — gere o dados.enc de novo na Administração');
+  try{ raw = await hDecrypt(H.key, p); }catch(err){ return erro('não foi possível abrir a base com este login'); }
+  try{ await hOpen(raw); }catch(err){ return erro('erro ao abrir a base (' + (err.message || err) + ')'); }
+  H.st = 'on'; hRefreshAll();
+}
 async function hResume(){
   if(!window.crypto || !crypto.subtle || typeof DecompressionStream === 'undefined') return false;
   const k = await HIDB.get('lkey'); if(!k) return false;
+  if(CALC_ONLINE){
+    document.body.classList.add('calc-loading');
+    let d;
+    try{ d = await hFetchDados(); }
+    catch(err){ document.body.classList.remove('calc-loading'); H.st = 'err'; H.err = 'não foi possível baixar os dados (' + err.message + ') — verifique a internet'; hRefreshAll(); hTravadoErro(); return true; }
+    H.key = k; H.salt = d.salt;
+    try{ await carregarDados(); }
+    catch(err){ document.body.classList.remove('calc-loading'); await HIDB.del('lkey'); H.key = null; H.salt = null; return false; }
+    document.body.classList.remove('calc-loading'); hDestravar();
+    hCarregarBaseFundo();
+    return true;
+  }
   H.st = 'load'; hRefreshAll();
   let p;
   try{ p = await hFetch(); }catch(err){ H.st = 'err'; H.err = 'não foi possível baixar a base (' + err.message + ') — verifique a internet'; hRefreshAll(); hTravadoErro(); return true; }
@@ -3661,13 +3700,21 @@ function aplicarDados(d){
   refreshClienteSelectOptions(); updateMtbfOrigem(); applyCliente();
   H.dadosEm = d.geradoEm || '';
 }
+let hDadosP = null;
+function hFetchDados(){
+  if(!hDadosP){
+    hDadosP = hFetchTO(DADOS_URL, 60000)
+      .then(r => { if(!r.ok) throw new Error('dados.enc não encontrado (' + r.status + ') — gere na Administração e suba no repositório'); return r.arrayBuffer(); })
+      .then(ab => { const b = new Uint8Array(ab); if(b.length < 40) throw new Error('dados.enc vazio'); return { salt: b.slice(0, 16), iv: b.slice(16, 28), ct: b.slice(28) }; });
+    hDadosP.catch(() => { hDadosP = null; });
+  }
+  return hDadosP;
+}
 async function carregarDados(){
-  let r;
-  try{ r = await hFetchTO(DADOS_URL + (DADOS_URL.includes('?') ? '&' : '?') + 'v=' + Date.now(), 60000); }
-  catch(e){ throw new Error('não foi possível baixar os dados dos clientes — verifique a internet'); }
-  if(!r.ok) throw new Error('dados.enc não encontrado (' + r.status + ') — gere na Administração e suba no repositório');
-  const b = new Uint8Array(await r.arrayBuffer());
-  const salt = b.slice(0, 16), p = { iv: b.slice(16, 28), ct: b.slice(28) };
+  let d;
+  try{ d = await hFetchDados(); }
+  catch(e){ throw new Error('não foi possível baixar os dados dos clientes (' + e.message + ') — verifique a internet'); }
+  const salt = d.salt, p = { iv: d.iv, ct: d.ct };
   if(H.salt && !salt.every((x, i) => x === H.salt[i])) throw new Error('o dados.enc foi gerado com outra senha — gere de novo na Administração');
   let raw;
   try{ raw = await hDecrypt(H.key, p); }catch(e){ throw new Error('não foi possível abrir o dados.enc com este login'); }
