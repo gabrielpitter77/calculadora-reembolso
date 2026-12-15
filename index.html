@@ -890,7 +890,7 @@
   .hist-row .hr-msg.warn{color:var(--warn);}
   .hist-row .hr-link{background:none;border:none;padding:0;color:var(--amber-dark);font-weight:600;font-size:12px;cursor:pointer;text-decoration:underline;font-family:var(--font-body);}
   .hist-cands{display:flex;flex-direction:column;gap:4px;margin-top:8px;}
-  .hist-cand{display:grid;grid-template-columns:86px 80px 88px minmax(0,1fr) 210px auto;gap:10px;align-items:center;font-size:12px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;}
+  .hist-cand{display:grid;grid-template-columns:86px 80px 88px minmax(0,1fr) auto auto;gap:10px;align-items:center;font-size:12px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;}
   .hist-cand.sel{border-color:var(--amber);background:var(--amber-bg);}
   .hist-cand.dim{opacity:.6;}
   .hist-cand .hc-os,.hist-cand .hc-d{font-family:var(--font-mono);color:var(--ink-soft);}
@@ -951,6 +951,9 @@
   .hm-ln button{height:24px;padding:0 10px;border:1px solid var(--amber);border-radius:5px;background:var(--surface);color:var(--amber-dark);cursor:pointer;font-size:11px;font-weight:600;white-space:nowrap;}
   @media (max-width:640px){ .hm-ln{grid-template-columns:1fr auto;} .hm-ln .hm-v{grid-column:1/-1;grid-row:2;} }
   @media screen{ html.dark .hist-man, html.dark .hm-ln button{background:#111827;} html.dark .item-card .hist-man input.hm-f{background:#161F33;color:var(--ink);} }
+  .hist-cand .hc-v .hc-q{color:var(--ink);font-weight:700;}
+  @media (max-width:1100px){ .hist-cand{grid-template-columns:86px 80px 88px minmax(0,1fr) auto;} .hist-cand .hc-v{grid-column:1/-1;text-align:left;} }
+  @media (max-width:640px){ .hist-cand{grid-template-columns:1fr 1fr auto;} .hist-cand .hc-p,.hist-cand .hc-v{grid-column:1/-1;} }
 
   /* ---- cliente puxado do histórico ---- */
   .field .hint.h-auto{color:var(--ok-ink);}
@@ -1054,6 +1057,12 @@
   .zero-resumo{margin-top:12px;padding:10px 14px;border-radius:8px;background:var(--amber-bg);color:var(--amber-dark);border:1px solid var(--amber);font-size:13px;font-weight:600;line-height:1.8;}
   .zero-ir{margin:0 4px;padding:1px 8px;border:1px solid var(--amber);border-radius:12px;background:var(--surface);color:var(--amber-dark);font-size:12px;font-weight:600;cursor:pointer;}
   .zero-toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);max-width:min(640px,calc(100vw - 32px));padding:12px 16px;border-radius:10px;background:#3A2400;color:#FFE3B0;box-shadow:0 8px 28px rgba(0,0,0,.3);font-size:13px;line-height:1.5;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:9998;}
+  /* salvos por placa: seleção múltipla */
+  table.saved-table th.sel-col, table.saved-table td.sel-col{width:34px;text-align:center;}
+  table.saved-table input.saved-sel, #savedSelAll{width:16px;height:16px;cursor:pointer;accent-color:var(--amber);}
+  table.saved-table tr.saved-row-sel td{background:var(--amber-bg);}
+  #savedDelSelBtn{border-color:var(--warn);color:var(--warn);}
+  #savedDelSelBtn:disabled{opacity:.45;cursor:not-allowed;}
   .zero-toast.on{opacity:1;transform:translate(-50%,0);}
 
   .tabs .central-btn{margin-left:auto;font-family:var(--font-body);font-size:12px;font-weight:600;color:var(--ink-soft);text-decoration:none;border:1px solid var(--line-strong);border-radius:999px;padding:6px 12px;white-space:nowrap;}
@@ -1312,6 +1321,7 @@
         <div class="saved-toolbar">
           <input type="text" id="savedSearchInput" placeholder="Buscar por placa...">
           <span class="saved-count" id="savedCountOut"></span>
+          <button type="button" class="saved-btn" id="savedDelSelBtn" disabled title="Exclui de uma vez os cálculos marcados">🗑 Excluir selecionados</button>
           <span class="saved-io">
             <button type="button" class="saved-btn" id="savedExportBtn" title="Baixa um arquivo com todos os cálculos salvos neste navegador">⬇ Exportar salvos</button>
             <button type="button" class="saved-btn" id="savedImportBtn" title="Junta aos salvos deste navegador os cálculos de um arquivo exportado">⬆ Importar salvos</button>
@@ -1323,6 +1333,7 @@
           <table class="saved-table">
             <thead>
               <tr>
+                <th class="sel-col"><input type="checkbox" id="savedSelAll" title="Selecionar todos os cálculos da lista"></th>
                 <th>Placa</th>
                 <th>Cliente</th>
                 <th>Modelo</th>
@@ -1915,9 +1926,9 @@ function addRow(){
         <div class="hint ut-src"></div>
       </div>
       <div>
-        <label>KM atual (auto)</label>
-        <input type="number" class="num atual" step="1" min="0" readonly>
-        <div class="hint">preenchido do cabeçalho</div>
+        <label>KM atual</label>
+        <input type="number" class="num atual" step="1" min="0" title="Vem do KM do card 1. Pode alterar só neste item.">
+        <div class="hint km-at-hint">do cabeçalho · pode alterar</div>
       </div>
       <div>
         <label>Qtd</label>
@@ -1968,8 +1979,22 @@ function addRow(){
   buildMtbfOptions(mtbfSel);
 
   function autofillAtual(){
+    if(card.dataset.kmManual === '1') return;   // KM alterado à mão neste item: o cabeçalho não sobrescreve
     card.querySelector('.atual').value = kmAtualVeiculoInput.value;
   }
+  const atualEl = card.querySelector('.atual'), atualHint = card.querySelector('.km-at-hint');
+  card.kmAtualPinta = function(){
+    if(!atualHint) return;
+    if(card.dataset.kmManual === '1'){
+      atualHint.className = 'hint km-at-hint h-warn';
+      atualHint.innerHTML = 'alterado neste item · <button type="button" class="hr-link km-at-auto">voltar ao cabeçalho</button>';
+      atualHint.querySelector('.km-at-auto').onclick = () => { card.dataset.kmManual = ''; autofillAtual(); card.kmAtualPinta(); recalcAll(); };
+    } else { atualHint.className = 'hint km-at-hint'; atualHint.textContent = 'do cabeçalho · pode alterar'; }
+  };
+  atualEl.addEventListener('input', () => {
+    card.dataset.kmManual = (atualEl.value !== '' && atualEl.value === kmAtualVeiculoInput.value) ? '' : '1';
+    card.kmAtualPinta(); recalcAll();
+  });
   card.autofillAtual = autofillAtual;
 
   mtbfSel.addEventListener('change', () => {
@@ -2065,7 +2090,8 @@ function recalcAll(){
     const valorTotal = qtd * valorUnit;
     const kmRestante = kmDeTroca > 0 ? (kmDeTroca - (kmAtual - ultimaTroca)) : 0;
     const valorPorKm = kmDeTroca > 0 ? (valorTotal / kmDeTroca) : 0;
-    const avaria = valorPorKm * kmRestante;
+    // peça que passou do MTBF: a parte proporcional é zero (não negativa), senão ela "come" a diferença MT/AT
+    const avaria = Math.max(0, valorPorKm * kmRestante);
 
     const base = tipo === 'INTEGRAL' ? valorTotal : avaria;
     const baseComDiferenca = base + diferencaPneu;
@@ -2183,7 +2209,7 @@ function buildPrintTable(){
       { text: tipo },
       { text: kmDeTroca ? (kmDeTroca + 'km') : '—', num: true },
       { text: (ultimaTroca || '—') + (ultimaTroca && card.dataset.utPrint ? ' (' + card.dataset.utPrint + ')' : ''), num: true },
-      { text: kmRestante || '—', num: true },
+      { text: (kmRestante || '—') + (card.dataset.kmManual === '1' ? ' (KM atual do item: ' + (card.querySelector('.atual').value || '—') + ')' : ''), num: true },
       { text: qtd || '—', num: true },
       { text: valorUnit || '—', num: true },
       { text: totalCost, num: true },
@@ -2664,6 +2690,7 @@ function snapshotCurrentCalc(){
     qtd: card.querySelector('.qtd').value,
     valorUnit: card.querySelector('.valorUnit').value,
     diferencaPneu: card.querySelector('.diferencaPneu').value,
+    kmAtualItem: card.dataset.kmManual === '1' ? card.querySelector('.atual').value : undefined,
   }));
   return {
     id: uid(),
@@ -2707,6 +2734,11 @@ function renderSavedTable(){
 
   filtered.forEach(s => {
     const tr = document.createElement('tr');
+    const selTd = document.createElement('td');
+    selTd.className = 'sel-col';
+    selTd.innerHTML = '<input type="checkbox" class="saved-sel" title="Selecionar">';
+    selTd.firstChild.dataset.id = s.id;
+    tr.appendChild(selTd);
     const placaTd = document.createElement('td');
     placaTd.className = 'placa-cell';
     placaTd.textContent = s.placa || '—';
@@ -2745,6 +2777,7 @@ function renderSavedTable(){
     tr.appendChild(actionsTd);
     savedTbody.appendChild(tr);
   });
+  if(typeof savedSelSync === 'function') savedSelSync();
 }
 
 function loadSavedCalcIntoForm(id){
@@ -2787,7 +2820,9 @@ function loadSavedCalcIntoForm(id){
     card.querySelector('.qtd').value = it.qtd || '';
     card.querySelector('.valorUnit').value = it.valorUnit || '';
     card.querySelector('.diferencaPneu').value = (it.diferencaPneu !== undefined && it.diferencaPneu !== '') ? it.diferencaPneu : 0;
+    if(it.kmAtualItem !== undefined){ card.dataset.kmManual = '1'; card.querySelector('.atual').value = it.kmAtualItem; }
     if(card.autofillAtual) card.autofillAtual();
+    if(card.kmAtualPinta) card.kmAtualPinta();
   });
   if(!(s.items || []).length){
     for(let i=0;i<3;i++) addRow();
@@ -3187,7 +3222,7 @@ function hRefreshCard(card){
       + '<span class="hc-d">' + hFmtD(c.d) + '</span>'
       + '<span class="hc-km">' + (c.km > 0 ? hFmtKm(c.km) + ' km' : '—') + '</span>'
       + '<span class="hc-p" title="' + hEsc(c.prods.join(' · ')) + '">' + why + hEsc(c.prods.join(' · ')) + '</span>'
-      + '<span class="hc-v">' + hFmtR(c.tot) + ' · ' + (c.re > 0.005 ? '<b class="re-ok">reemb. ' + hFmtR(c.re) + '</b>' : '<span class="re-no">sem reembolso</span>') + '</span>'
+      + '<span class="hc-v">' + hQtdTxt(c) + ' · ' + (c.re > 0.005 ? '<b class="re-ok">reemb. ' + hFmtR(c.re) + '</b>' : '<span class="re-no">sem reembolso</span>') + '</span>'
       + (c.km > 0 ? '<button type="button" data-h="use" data-k="' + k + '">' + (isSel ? 'em uso' : 'usar') + '</button>' : '<span></span>')
       + '</div>';
   }).join('') + (cands.length > 5 ? '<div class="hr-msg">+ ' + (cands.length - 5) + ' OS mais antiga(s)</div>' : '');
@@ -3293,6 +3328,19 @@ function hManPick(card, gi, li){
   if(!(g.km > 0)){ const m = card.querySelector('.hr-msg'); if(m){ m.className = 'hr-msg warn'; m.textContent = 'A OS ' + g.os + ' não tem KM na base — digite o KM da troca em “Última troca (km)”.'; } }
 }
 
+// quantidade trocada na OS (sem as linhas de mão de obra/serviço) e o unitário, se for um só
+function hQtdTxt(c){
+  // quantidade e unitário das peças; mão de obra/serviço aparece à parte
+  const isMO = l => /\b(mao de obra|servico|servicos|instalacao)\b/.test(hNorm(l.prod));
+  const pecas = c.lines.filter(l => !isMO(l)), L = pecas.length ? pecas : c.lines;
+  const totP = L.reduce((t, l) => t + (l.tot || 0), 0), serv = c.tot - totP;
+  const q = L.reduce((t, l) => t + (l.q > 0 ? l.q : 0), 0);
+  const vus = [...new Set(L.filter(l => l.vu > 0).map(l => Math.round(l.vu * 100)))];
+  let t = q > 0 ? '<b class="hc-q">' + hFmtQ(q) + ' un</b>' + (vus.length === 1 ? ' × ' + hFmtR(vus[0] / 100) : '') + ' = ' : '';
+  t += hFmtR(totP);
+  if(pecas.length && serv > 0.005) t += ' + ' + hFmtR(serv) + ' serviço';
+  return t;
+}
 // ---- comparativo de valores com a OS usada como última troca ----
 const hFmtR = v => (isFinite(v) ? v : 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const hFmtQ = v => isFinite(v) ? v.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : '—';
@@ -4047,6 +4095,51 @@ getActiveMtbfItems = function(){
   if(!c || !c.pneuMtbf || !(c.pneuKm > 0)) return items;
   return items.map(it => /^(★\s*)?pneus$/i.test(String(it.desc).trim()) ? Object.assign({}, it, { km: c.pneuKm, doCadastro: true }) : it);
 };
+
+// ============================================================================
+// SALVOS POR PLACA — seleção múltipla para excluir vários de uma vez
+// ============================================================================
+const savedSel = new Set();
+function savedSelSync(){
+  const all = new Set(loadSaves().map(s => s.id));
+  [...savedSel].forEach(id => { if(!all.has(id)) savedSel.delete(id); });   // some se já não existe
+  const boxes = [...savedTbody.querySelectorAll('input.saved-sel')];
+  boxes.forEach(b => { b.checked = savedSel.has(b.dataset.id); b.closest('tr').classList.toggle('saved-row-sel', b.checked); });
+  const marc = boxes.filter(b => b.checked).length;
+  const selAll = document.getElementById('savedSelAll');
+  if(selAll){ selAll.checked = boxes.length > 0 && marc === boxes.length; selAll.indeterminate = marc > 0 && marc < boxes.length; }
+  const btn = document.getElementById('savedDelSelBtn');
+  if(btn){ btn.disabled = savedSel.size === 0; btn.textContent = '🗑 Excluir selecionados' + (savedSel.size ? ' (' + savedSel.size + ')' : ''); }
+}
+savedTbody.addEventListener('change', e => {
+  const b = e.target.closest('input.saved-sel'); if(!b) return;
+  if(b.checked) savedSel.add(b.dataset.id); else savedSel.delete(b.dataset.id);
+  savedSelSync();
+});
+// Shift+clique marca/desmarca o intervalo desde o último clicado
+let savedSelUlt = null;
+savedTbody.addEventListener('click', e => {
+  const b = e.target.closest('input.saved-sel'); if(!b) return;
+  const boxes = [...savedTbody.querySelectorAll('input.saved-sel')];
+  if(e.shiftKey && savedSelUlt){
+    const i = boxes.indexOf(b), j = boxes.indexOf(savedSelUlt);
+    if(i >= 0 && j >= 0){ boxes.slice(Math.min(i, j), Math.max(i, j) + 1).forEach(x => { x.checked = b.checked; if(b.checked) savedSel.add(x.dataset.id); else savedSel.delete(x.dataset.id); }); savedSelSync(); }
+  }
+  savedSelUlt = b;
+});
+document.getElementById('savedSelAll').addEventListener('change', e => {
+  savedTbody.querySelectorAll('input.saved-sel').forEach(b => { if(e.target.checked) savedSel.add(b.dataset.id); else savedSel.delete(b.dataset.id); });
+  savedSelSync();
+});
+document.getElementById('savedDelSelBtn').addEventListener('click', () => {
+  if(!savedSel.size) return;
+  const lista = loadSaves().filter(s => savedSel.has(s.id));
+  const resumo = lista.slice(0, 12).map(s => '• ' + (s.placa || '—') + ' — ' + (s.clienteNome || 'sem cliente') + ' — ' + fmtSavedDate(s.savedAt) + ' — ' + (s.totalReembolsoTxt || '—')).join('\n') + (lista.length > 12 ? '\n… e mais ' + (lista.length - 12) : '');
+  if(!confirm('Excluir ' + lista.length + ' cálculo(s) salvo(s)? Essa ação não pode ser desfeita.\n\n' + resumo)) return;
+  const ids = new Set(lista.map(s => s.id));
+  if(!writeSaves(loadSaves().filter(s => !ids.has(s.id)))){ alert('Não foi possível gravar a exclusão.'); return; }
+  savedSel.clear(); renderSavedTable();
+});
 
 updateMtbfOrigem();
 for(let i=0;i<3;i++) addRow();
